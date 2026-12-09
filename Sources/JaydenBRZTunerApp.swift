@@ -206,7 +206,7 @@ struct ConnectView: View {
                 Section {
                     HStack {
                         Image(systemName: ble.connected || t.demoMode ? "checkmark.circle.fill" : "circle.dashed")
-                            .foregroundStyle(ble.connected || t.demoMode ? .green : .secondary).font(.title2)
+                            .foregroundStyle(ble.connected || t.demoMode ? Color.green : Color.secondary).font(.title2)
                         VStack(alignment: .leading) {
                             Text(ble.connected ? ble.connectedName : t.demoMode ? "Demo Mode" : "Not connected").font(.headline)
                             Text("Jayden BRZ").font(.caption).foregroundStyle(.secondary)
@@ -250,7 +250,7 @@ struct PresetsView: View {
                             }
                             .frame(maxWidth: .infinity, minHeight: 120)
                             .background(t.activePreset == p.name ? Color.orange.opacity(0.25) : Color(.secondarySystemBackground))
-                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(t.activePreset == p.name ? .orange : .clear, lineWidth: 2))
+                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(t.activePreset == p.name ? Color.orange : Color.clear, lineWidth: 2))
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                         }.buttonStyle(.plain)
                     }
@@ -342,7 +342,7 @@ struct BMSView: View {
                                 VStack {
                                     Text("C\(i + 1)").font(.caption2).foregroundStyle(.secondary)
                                     Text(String(format: "%.3f", c)).font(.caption).monospacedDigit()
-                                        .foregroundStyle(c < (t.values["cellMin"] ?? 3) + 0.2 ? .red : .primary)
+                                        .foregroundStyle(c < (t.values["cellMin"] ?? 3) + 0.2 ? Color.red : Color.primary)
                                 }.padding(6).frame(maxWidth: .infinity)
                                     .background(Color(.tertiarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 8))
                             }
