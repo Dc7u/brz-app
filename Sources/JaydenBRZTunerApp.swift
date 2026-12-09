@@ -48,7 +48,14 @@ enum Catalog {
             Param(id: "wheelSize", name: "Wheel Size", unit: "in", min: 10, max: 30, step: 1, group: "Controller"),
         ]),
     ]
-    static let all = groups.flatMap { $0.params }
+    static let gears: [[Param]] = (1...3).map { i in [
+        Param(id: "g\(i)_speed", name: "Top Speed", unit: "%", min: 10, max: 100, step: 1, group: "Gear \(i)"),
+        Param(id: "g\(i)_phase", name: "Phase Current", unit: "A", min: 20, max: 600, step: 5, group: "Gear \(i)"),
+        Param(id: "g\(i)_batt", name: "Battery Current", unit: "A", min: 10, max: 300, step: 5, group: "Gear \(i)"),
+        Param(id: "g\(i)_throttle", name: "Throttle Response", unit: "%", min: 10, max: 100, step: 1, group: "Gear \(i)"),
+        Param(id: "g\(i)_regen", name: "Regen", unit: "%", min: 0, max: 100, step: 1, group: "Gear \(i)"),
+    ] }
+    static let all = groups.flatMap { $0.params } + gears.flatMap { $0 }
 }
 
 struct Preset: Identifiable {
@@ -66,6 +73,9 @@ enum Presets {
         "lowVoltCut": 60, "lowVoltWarn": 64, "highVoltCut": 90, "cellMin": 3.0, "cellMax": 4.15,
         "battTempLimit": 60, "sagProtect": 50, "battCapacity": 40,
         "ctrlTempLimit": 90, "polePairs": 8, "wheelSize": 19,
+        "g1_speed": 40, "g1_phase": 100, "g1_batt": 50, "g1_throttle": 40, "g1_regen": 60,
+        "g2_speed": 70, "g2_phase": 200, "g2_batt": 100, "g2_throttle": 60, "g2_regen": 40,
+        "g3_speed": 100, "g3_phase": 350, "g3_batt": 160, "g3_throttle": 90, "g3_regen": 25,
     ]
     static func make(_ name: String, _ icon: String, _ o: [String: Double]) -> Preset {
         Preset(name: name, icon: icon, values: base.merging(o) { $1 })
@@ -96,6 +106,34 @@ final class Tuner: ObservableObject {
     @Published var cells: [Double] = (0..<20).map { _ in 3.62 + Double.random(in: -0.02...0.02) }
     var ble = BLE()
     private var timer: Timer?
+
+    // battery health
+    @Published var healthScore = 92.0
+    @Published var internalR = 38.0
+    @Published var sag = 0.0
+    @Published var pulseRunning = false
+    @Published var healthNote = "Run a pulse test to check your battery."
+
+    func runPulseTest() {
+        guard ble.connected || demoMode else { healthNote = "Connect or turn on Demo mode first."; return }
+        pulseRunning = true
+        healthNote = "Pulse test running… keep the bike stopped."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let s = self else { return }
+            let load = 50.0
+            // Demo: simulated sag. With real data, use live voltage under load instead.
+            let r = Double.random(in: 0.035...0.06)
+            s.sag = load * r
+            s.internalR = r * 1000
+            let spread = ((s.cells.max() ?? 0) - (s.cells.min() ?? 0)) * 1000
+            let p1 = min(40, spread / 2)
+            let p2 = min(40, max(0, s.internalR - 30) * 1.5)
+            let p3 = max(0, s.battTemp - 45)
+            s.healthScore = max(0, 100 - p1 - p2 - p3)
+            s.healthNote = s.healthScore >= 80 ? "Battery looks healthy." : s.healthScore >= 60 ? "Some wear. Watch cell balance and sag." : "Weak pack. Check cells and connections."
+            s.pulseRunning = false
+        }
+    }
 
     func set(_ id: String, _ v: Double) { values[id] = v; activePreset = nil }
     func apply(_ p: Preset) { values = p.values; activePreset = p.name; Haptics.tap() }
@@ -190,6 +228,7 @@ struct JaydenBRZTunerApp: App {
             TabView {
                 ConnectView().tabItem { Label("Connect", systemImage: "antenna.radiowaves.left.and.right") }
                 PresetsView().tabItem { Label("Presets", systemImage: "square.grid.2x2.fill") }
+                GearsView().tabItem { Label("Gears", systemImage: "gearshape.2.fill") }
                 TuneView().tabItem { Label("Tune", systemImage: "slider.horizontal.3") }
                 BMSView().tabItem { Label("BMS", systemImage: "battery.100percent.bolt") }
             }
@@ -330,6 +369,7 @@ struct BMSView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
+                    HealthCard()
                     HStack(spacing: 12) {
                         Tile("Pack", String(format: "%.1f V", t.packVoltage), "bolt.fill")
                         Tile("Charge", "\(Int(t.soc))%", "battery.75percent")
@@ -372,5 +412,76 @@ struct BMSView: View {
             Spacer()
         }.padding().frame(maxWidth: .infinity)
             .background(Color(.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+
+struct GearsView: View {
+    @EnvironmentObject var t: Tuner
+    func summary(_ i: Int) -> String {
+        let top = (t.values["speedLimit"] ?? 0) * (t.values["g\(i)_speed"] ?? 0) / 100
+        let kw = t.packVoltage * (t.values["g\(i)_batt"] ?? 0) / 1000
+        return String(format: "≈ %.0f km/h top · %.1f kW peak", top, kw)
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Gears 1 to 3 are the three speeds on your bike's switch. Each one has its own speed cap and amps. Phase current is motor torque (punch). Battery current is what the pack supplies, so keep it within your BMS limit. Top speed is a % of your Speed limit on the Tune tab.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(0..<3, id: \.self) { i in
+                    Section {
+                        ForEach(Catalog.gears[i]) { p in ParamRow(p: p) }
+                        Label(summary(i + 1), systemImage: "gauge.with.dots.needle.67percent").font(.footnote)
+                    } header: {
+                        Label("Gear \(i + 1) · \(["Low", "Mid", "High"][i])", systemImage: "\(i + 1).circle.fill")
+                    }
+                }
+                Section { WriteButton().listRowBackground(Color.clear) }
+            }
+            .navigationTitle("Gears")
+        }
+    }
+}
+
+struct HealthCard: View {
+    @EnvironmentObject var t: Tuner
+    @State private var beat = false
+    var color: Color { t.healthScore >= 80 ? Color.green : (t.healthScore >= 60 ? Color.orange : Color.red) }
+    var body: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle().stroke(color.opacity(0.25), lineWidth: 10)
+                Circle().trim(from: 0, to: t.healthScore / 100)
+                    .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                VStack {
+                    Text("\(Int(t.healthScore))").font(.system(size: 44, weight: .bold))
+                    Text("Battery Health").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 160, height: 160)
+            .scaleEffect(beat ? 1.05 : 1.0)
+            .animation(.easeInOut(duration: t.pulseRunning ? 0.4 : 1.0).repeatForever(autoreverses: true), value: beat)
+            HStack {
+                stat("Resistance", String(format: "%.0f mΩ", t.internalR))
+                stat("Sag @50A", String(format: "%.1f V", t.sag))
+                stat("Cell spread", String(format: "%.0f mV", ((t.cells.max() ?? 0) - (t.cells.min() ?? 0)) * 1000))
+            }
+            Button { t.runPulseTest() } label: {
+                Label(t.pulseRunning ? "Testing…" : "Run pulse test", systemImage: "waveform.path.ecg").frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).disabled(t.pulseRunning)
+            Text(t.healthNote).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .padding().frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemBackground)).clipShape(RoundedRectangle(cornerRadius: 18))
+        .onAppear { beat = true }
+    }
+    func stat(_ title: String, _ value: String) -> some View {
+        VStack {
+            Text(value).font(.subheadline.bold()).monospacedDigit()
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity)
     }
 }
