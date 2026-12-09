@@ -1,4 +1,4 @@
-name: Build Controller Tuner iOS (No Mac)
+name: Build Controller Tuner iOS
 
 on:
   push:
