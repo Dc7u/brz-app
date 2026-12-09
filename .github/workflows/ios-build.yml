@@ -1,4 +1,4 @@
-name: Build Controller Tuner iOS (No Mac)
+name: Build Controller Tuner IPA
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-ipa:
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -21,7 +21,7 @@ jobs:
       - name: Select Xcode version
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
-      - name: Build for Generic iOS Device (Unsigned Archive)
+      - name: Build iOS Archive
         run: |
           xcodebuild clean archive \
             -project ControllerTuner.xcodeproj \
@@ -35,8 +35,15 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=NO
 
-      - name: Upload Archive Artifact
+      - name: Package IPA from Archive (Unsigned / Ad-Hoc)
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R "build/ControllerTuner.xcarchive/Products/Applications/ControllerTuner.app" "build/ipa/Payload/"
+          codesign --force --sign - --entitlements ControllerTuner/Supporting/ControllerTuner.entitlements "build/ipa/Payload/ControllerTuner.app" || true
+          cd build/ipa && zip -r ControllerTuner.ipa Payload
+
+      - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ControllerTuner-xcarchive
-          path: build/ControllerTuner.xcarchive
+          name: ControllerTuner-ipa
+          path: build/ipa/ControllerTuner.ipa
