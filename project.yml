@@ -7,6 +7,7 @@ targets:
   ControllerTuner:
     type: application
     platform: iOS
+    bundleId: com.example.controllertuner
     sources:
       - path: ControllerTuner/App
     resources:
