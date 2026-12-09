@@ -1,4 +1,4 @@
-name: Build Controller Tuner iOS
+name: Build Controller Tuner iOS (No Mac)
 
 on:
   push:
@@ -27,8 +27,10 @@ jobs:
             -project ControllerTuner.xcodeproj \
             -scheme ControllerTuner \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -configuration Release \
             -archivePath build/ControllerTuner.xcarchive \
+            PRODUCT_BUNDLE_IDENTIFIER=com.example.controllertuner \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=NO
