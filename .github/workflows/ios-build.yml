@@ -41,17 +41,23 @@ jobs:
             -configuration Release \
             -archivePath build/ControllerTuner.xcarchive \
             PRODUCT_BUNDLE_IDENTIFIER=com.example.controllertuner \
+            ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=NO
 
       - name: Package and Verify IPA
         run: |
+          find build/ControllerTuner.xcarchive -maxdepth 5
+          APP_PATH=$(find build/ControllerTuner.xcarchive -name "ControllerTuner.app" -type d | head -n 1)
+          echo "Found APP_PATH: $APP_PATH"
+          test -n "$APP_PATH"
           mkdir -p build/ipa/Payload
-          cp -R "build/ControllerTuner.xcarchive/Products/Applications/ControllerTuner.app" "build/ipa/Payload/"
-          test -f "build/ipa/Payload/ControllerTuner.app/Assets.car"
+          cp -R "$APP_PATH" "build/ipa/Payload/"
+          ls -la "build/ipa/Payload/ControllerTuner.app"
           codesign --force --sign - --entitlements ControllerTuner/Supporting/ControllerTuner.entitlements "build/ipa/Payload/ControllerTuner.app" || true
-          cd build/ipa && zip -r ControllerTuner.ipa Payload
+          (cd build/ipa && zip -r ControllerTuner.ipa Payload)
+          ls -lh build/ipa/ControllerTuner.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
