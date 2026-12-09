@@ -12,6 +12,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Normalize AppIcon to true 1024x1024 PNG
+        run: |
+          ICON_DIR="ControllerTuner/Resources/Assets.xcassets/AppIcon.appiconset"
+          TARGET_PNG="$ICON_DIR/AppIcon-1024.png"
+          SRC_FILE=$(find "$ICON_DIR" -maxdepth 1 -type f ! -name "Contents.json" | head -n 1)
+          test -n "$SRC_FILE"
+          cp "$SRC_FILE" "$TARGET_PNG"
+          sips -s format png -z 1024 1024 "$TARGET_PNG" --out "$TARGET_PNG"
+          sips -g pixelWidth -g pixelHeight -g format "$TARGET_PNG"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -35,10 +45,11 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=NO
 
-      - name: Package IPA from Archive (Unsigned / Ad-Hoc)
+      - name: Package and Verify IPA
         run: |
           mkdir -p build/ipa/Payload
           cp -R "build/ControllerTuner.xcarchive/Products/Applications/ControllerTuner.app" "build/ipa/Payload/"
+          test -f "build/ipa/Payload/ControllerTuner.app/Assets.car"
           codesign --force --sign - --entitlements ControllerTuner/Supporting/ControllerTuner.entitlements "build/ipa/Payload/ControllerTuner.app" || true
           cd build/ipa && zip -r ControllerTuner.ipa Payload
 
