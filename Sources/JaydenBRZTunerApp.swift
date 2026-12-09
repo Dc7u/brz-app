@@ -88,7 +88,11 @@ final class Tuner: ObservableObject {
     @Published var status = ""
     @Published var demoMode = false
     // live BMS
-    @Published var packVoltage = 72.4, soc = 86.0, current = 0.0, battTemp = 28.0, ctrlTemp = 34.0
+    @Published var packVoltage = 72.4
+    @Published var soc = 86.0
+    @Published var current = 0.0
+    @Published var battTemp = 28.0
+    @Published var ctrlTemp = 34.0
     @Published var cells: [Double] = (0..<20).map { _ in 3.62 + Double.random(in: -0.02...0.02) }
     var ble = BLE()
     private var timer: Timer?
