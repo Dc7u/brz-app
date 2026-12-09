@@ -9,7 +9,7 @@ jobs:
       - name: Create project spec
         run: |
           cat > project.yml <<'EOF'
-          name: JaydenBRZTuner
+          name: TrackerDetector
           options:
             bundleIdPrefix: com.jayden
           targets:
@@ -21,13 +21,13 @@ jobs:
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.jayden.brztuner
-                  PRODUCT_NAME: JaydenBRZTuner
+                  PRODUCT_NAME: TrackerDetector
                   GENERATE_INFOPLIST_FILE: NO
                   TARGETED_DEVICE_FAMILY: "1"
               info:
                 path: Sources/Info.plist
                 properties:
-                  CFBundleDisplayName: Jayden BRZ Tuner
+                  CFBundleDisplayName: TrackerDetector
                   NSBluetoothAlwaysUsageDescription: Connect to your bike controller
                   UILaunchScreen: {}
                   UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -39,7 +39,7 @@ jobs:
       - name: Build (unsigned)
         run: |
           set +e
-          xcodebuild -project JaydenBRZTuner.xcodeproj -scheme JaydenBRZTuner \
+          xcodebuild -project TrackerDetector.xcodeproj -scheme TrackerDetector \
             -configuration Release -sdk iphoneos -derivedDataPath build \
             SWIFT_VERSION=5.0 SWIFT_STRICT_CONCURRENCY=minimal \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -52,9 +52,9 @@ jobs:
       - name: Package IPA
         run: |
           mkdir Payload
-          cp -r build/Build/Products/Release-iphoneos/JaydenBRZTuner.app Payload/
-          zip -r JaydenBRZTuner.ipa Payload
+          cp -r build/Build/Products/Release-iphoneos/TrackerDetector.app Payload/
+          zip -r TrackerDetector.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: JaydenBRZTuner-ipa
-          path: JaydenBRZTuner.ipa
+          name: TrackerDetector-ipa
+          path: TrackerDetector.ipa
