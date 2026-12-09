@@ -1,0 +1,11 @@
+- name: Build for Generic iOS Device (Unsigned Archive)
+        run: |
+          xcodebuild clean archive \
+            -project ios/MyControllerApp.xcodeproj \
+            -scheme MyControllerApp \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/ControllerTuner.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
