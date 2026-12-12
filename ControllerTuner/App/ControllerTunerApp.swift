@@ -3,21 +3,18 @@ import CoreBluetooth
 import Combine
 
 // ============================================================================
-//  Fardriver Tuner  (iOS 17+)
+//  Fardriver Tuner  (iOS 17+)  — simplified
 //
 //  Built on the community-documented Fardriver protocol (jackhumbert/fardriver-controllers):
 //   - Status frames:  AA <0x80|id> <12 data bytes = 6 little-endian words> <crc lo> <crc hi>
 //   - CRC16:          poly 0xA001 (reflected), init 0x7F3C, low byte first.
-//                     Verified against the README's sample packets (see ControllerProtocol.selfTest()).
 //   - Word writes:    AA C6 <addr> <addr> <value lo> <value hi> <crc lo> <crc hi>
-//                     (format taken from the README's SysCmd sample packets)
 //
 //  The app READS the controller's real settings first, shows them, and only writes
-//  the 16-bit words that you actually changed (read-modify-write on the live word).
+//  the 16-bit words that you actually changed. Each word is re-read after writing.
 //
-//  NOT verified (no hardware here): whether parameter writes persist across a power
-//  cycle without an extra "commit" command. The app re-reads each word after writing
-//  to confirm the controller accepted it. Power-cycle once to confirm persistence.
+//  NOT verified (no hardware here): whether writes persist across a power cycle
+//  without an extra "commit" command. Power-cycle once to confirm.
 //
 //  Add NSBluetoothAlwaysUsageDescription to Info.plist.
 // ============================================================================
@@ -67,6 +64,27 @@ func hex(_ bytes: [UInt8]) -> String {
     bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
 }
 
+/// Small (i) button that explains an option in plain language.
+struct InfoButton: View {
+    let title: String
+    let text: String
+    @State private var show = false
+
+    var body: some View {
+        Button { show = true } label: {
+            Image(systemName: "info.circle")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .alert(title, isPresented: $show) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(text)
+        }
+    }
+}
+
 // MARK: - Animated Background
 struct AnimatedBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -108,23 +126,6 @@ struct AnimatedBackground: View {
                         )
                     )
                 }
-
-                for i in 0..<8 {
-                    let seed = Double(i)
-                    let y = h * (0.08 + 0.115 * seed)
-                    let len = 80.0 + 45.0 * seed.truncatingRemainder(dividingBy: 3.0)
-                    let speed = 45.0 + 28.0 * seed
-                    let x = (t * speed + seed * 137.0).truncatingRemainder(dividingBy: w + 240.0) - 120.0
-                    let rect = CGRect(x: x, y: y, width: len, height: 1.5)
-                    ctx.fill(
-                        Path(roundedRect: rect, cornerRadius: 1),
-                        with: .linearGradient(
-                            Gradient(colors: [Theme.accent.opacity(0.0), Theme.accent.opacity(0.35)]),
-                            startPoint: CGPoint(x: rect.minX, y: y),
-                            endPoint: CGPoint(x: rect.maxX, y: y)
-                        )
-                    )
-                }
             }
         }
         .background(Color(red: 0.03, green: 0.04, blue: 0.07))
@@ -146,7 +147,6 @@ enum ControllerProtocol {
         0xE2, 0xE8, 0xEE, 0xD6, 0xDC, 0xF4, 0xFA
     ]
 
-    /// CRC16 (poly 0xA001 reflected, init 0x7F3C). Transmitted low byte first.
     static func crc16(_ bytes: [UInt8]) -> UInt16 {
         var crc: UInt16 = 0x7F3C
         for b in bytes {
@@ -164,7 +164,6 @@ enum ControllerProtocol {
         return f[14] == UInt8(c & 0xFF) && f[15] == UInt8(c >> 8)
     }
 
-    /// Write one 16-bit word at a flash word address.
     static func buildWordWrite(addr: UInt8, value: UInt16) -> Data {
         var f: [UInt8] = [0xAA, 0xC6, addr, addr, UInt8(value & 0xFF), UInt8(value >> 8)]
         let c = crc16(f)
@@ -173,12 +172,10 @@ enum ControllerProtocol {
         return Data(f)
     }
 
-    /// System command = write 0x88,<cmd> to address 0xA0 (documented; not used for tuning).
     static func buildSysCommand(_ cmd: UInt8) -> Data {
         buildWordWrite(addr: 0xA0, value: 0x88 | (UInt16(cmd) << 8))
     }
 
-    /// "Old style" 8-byte command: checksum is a simple byte sum followed by its complement.
     static func buildLegacyCommand(cmd: UInt8, sub: UInt8, v1: UInt8, v2: UInt8) -> Data {
         let body: [UInt8] = [0xAA, cmd, ~cmd, sub, v1, v2]
         var sum: UInt8 = 0
@@ -189,7 +186,6 @@ enum ControllerProtocol {
     static func wakePacket() -> Data { buildLegacyCommand(cmd: 0x13, sub: 0x07, v1: 0x01, v2: 0xF1) }
     static func keepAlivePacket() -> Data { buildLegacyCommand(cmd: 0x13, sub: 0x07, v1: 0x00, v2: 0x00) }
 
-    /// Checks the CRC/packet builders against sample packets published in the Fardriver README.
     static func selfTest() -> Bool {
         let a = [UInt8](buildSysCommand(0x05)) == [0xAA, 0xC6, 0xA0, 0xA0, 0x88, 0x05, 0x04, 0xCC]
         let b = [UInt8](buildSysCommand(0x0F)) == [0xAA, 0xC6, 0xA0, 0xA0, 0x88, 0x0F, 0x84, 0xCB]
@@ -199,7 +195,7 @@ enum ControllerProtocol {
     }
 }
 
-// MARK: - Parameter catalog (real Fardriver flash words)
+// MARK: - Parameter catalog
 
 struct ParamSpec: Identifiable {
     struct Choice {
@@ -208,30 +204,29 @@ struct ParamSpec: Identifiable {
     }
     enum Kind {
         case number
-        case toggle
         case choice([Choice])
     }
 
     let id: String
     let title: String
     let unit: String
-    let addr: Int          // word address in controller flash
-    let shift: Int         // bit offset inside the word
-    let bits: Int          // field width
-    let scale: Double      // display = raw / scale
+    let addr: Int
+    let shift: Int
+    let bits: Int
+    let scale: Double
     let signed: Bool
     let lo: Double
     let hi: Double
     let step: Double
     let decimals: Int
-    let hint: String?
+    let info: String
     let kind: Kind
-    let capMultiple: Double?   // upper limit = controller value x this
-    let warnMultiple: Double?  // warn above controller value x this
+    let capMultiple: Double?
+    let warnMultiple: Double?
 
     init(_ id: String, _ title: String, unit: String = "", addr: Int, shift: Int = 0, bits: Int = 16,
          scale: Double = 1, signed: Bool = false, lo: Double, hi: Double, step: Double = 1,
-         decimals: Int = 0, hint: String? = nil, kind: Kind = .number,
+         decimals: Int = 0, info: String, kind: Kind = .number,
          capMultiple: Double? = nil, warnMultiple: Double? = nil) {
         self.id = id
         self.title = title
@@ -245,7 +240,7 @@ struct ParamSpec: Identifiable {
         self.hi = hi
         self.step = step
         self.decimals = decimals
-        self.hint = hint
+        self.info = info
         self.kind = kind
         self.capMultiple = capMultiple
         self.warnMultiple = warnMultiple
@@ -279,100 +274,102 @@ struct ParamSpec: Identifiable {
 
 enum Params {
     // Power
-    static let maxLine = ParamSpec("maxLine", "Battery (line) current", unit: "A", addr: 0x19, scale: 4,
+    static let maxLine = ParamSpec("maxLine", "Battery current limit", unit: "A", addr: 0x19, scale: 4,
                                    lo: 5, hi: 400, step: 1, decimals: 1,
-                                   hint: "Main driver of power and battery stress", capMultiple: 1.5, warnMultiple: 1.25)
-    static let maxPhase = ParamSpec("maxPhase", "Phase current", unit: "A", addr: 0x2D, scale: 4,
+                                   info: "The most current the controller may pull from the battery. Higher = more power and faster acceleration, but more heat and stress on the battery and its BMS. Lower = more range and a gentler pack.",
+                                   capMultiple: 1.5, warnMultiple: 1.25)
+    static let maxPhase = ParamSpec("maxPhase", "Motor current limit", unit: "A", addr: 0x2D, scale: 4,
                                     lo: 10, hi: 800, step: 5, decimals: 1,
-                                    hint: "Main driver of torque", capMultiple: 1.5, warnMultiple: 1.25)
-    static let lowLineGear = ParamSpec("lowLineGear", "Low gear — line current", unit: "%", addr: 0x32, bits: 8,
-                                       scale: 1.28, lo: 5, hi: 150)
-    static let midLineGear = ParamSpec("midLineGear", "Mid gear — line current", unit: "%", addr: 0x32, shift: 8, bits: 8,
-                                       scale: 1.28, lo: 5, hi: 150)
-    static let lowPhaseGear = ParamSpec("lowPhaseGear", "Low gear — phase current", unit: "%", addr: 0x33, bits: 8,
-                                        scale: 1.28, lo: 5, hi: 150)
-    static let midPhaseGear = ParamSpec("midPhaseGear", "Mid gear — phase current", unit: "%", addr: 0x33, shift: 8, bits: 8,
-                                        scale: 1.28, lo: 5, hi: 150)
+                                    info: "The most current sent to the motor windings. This sets torque, so it controls how hard the bike launches and climbs. Higher = more punch but more heat in the motor and controller.",
+                                    capMultiple: 1.5, warnMultiple: 1.25)
+    static let lowLineGear = ParamSpec("lowLineGear", "Low gear — battery current", unit: "%", addr: 0x32, bits: 8,
+                                       scale: 1.28, lo: 5, hi: 150,
+                                       info: "Percentage of the battery current limit available in Low gear. Lower it for a calmer, longer-range Low mode.")
+    static let midLineGear = ParamSpec("midLineGear", "Mid gear — battery current", unit: "%", addr: 0x32, shift: 8, bits: 8,
+                                       scale: 1.28, lo: 5, hi: 150,
+                                       info: "Percentage of the battery current limit available in Mid gear.")
+    static let lowPhaseGear = ParamSpec("lowPhaseGear", "Low gear — motor current", unit: "%", addr: 0x33, bits: 8,
+                                        scale: 1.28, lo: 5, hi: 150,
+                                        info: "Percentage of the motor current (torque) limit in Low gear. Lower = softer launches.")
+    static let midPhaseGear = ParamSpec("midPhaseGear", "Mid gear — motor current", unit: "%", addr: 0x33, shift: 8, bits: 8,
+                                        scale: 1.28, lo: 5, hi: 150,
+                                        info: "Percentage of the motor current (torque) limit in Mid gear.")
 
     // Speed
     static let maxSpeed = ParamSpec("maxSpeed", "Max motor speed", unit: "RPM", addr: 0x15,
                                     lo: 500, hi: 15000, step: 50,
-                                    hint: "Assumed RPM — compare with the live RPM reading")
+                                    info: "Highest motor speed the controller allows. This is your top speed. Raising it only helps if the battery voltage and current can actually reach it. Assumed to be RPM — compare with the live RPM reading.")
     static let lowSpeed = ParamSpec("lowSpeed", "Low gear speed limit", unit: "raw", addr: 0x29,
                                     lo: 0, hi: 30000, step: 10,
-                                    hint: "Unit not documented — change in small steps", capMultiple: 2.0)
+                                    info: "Speed cap while in Low gear. Unit isn't documented, so change it in small steps and watch the result.",
+                                    capMultiple: 2.0)
     static let midSpeed = ParamSpec("midSpeed", "Mid gear speed limit", unit: "raw", addr: 0x2A,
                                     lo: 0, hi: 30000, step: 10,
-                                    hint: "Unit not documented — change in small steps", capMultiple: 2.0)
-    static let wheelRadius = ParamSpec("wheelRadius", "Wheel radius value", addr: 0xD2, shift: 8, bits: 8,
-                                       lo: 1, hi: 60, hint: "Part of the speedometer formula")
-    static let wheelRatio = ParamSpec("wheelRatio", "Wheel ratio value", addr: 0xD2, bits: 8,
-                                      lo: 1, hi: 150, hint: "Part of the speedometer formula")
-    static let wheelWidth = ParamSpec("wheelWidth", "Wheel width value", addr: 0xD3, shift: 8, bits: 8,
-                                      lo: 1, hi: 255, hint: "Part of the speedometer formula")
-    static let rateRatio = ParamSpec("rateRatio", "Speed rate ratio", addr: 0xD4,
-                                     lo: 50, hi: 30000, hint: "Higher = lower displayed speed")
+                                    info: "Speed cap while in Mid gear. Unit isn't documented, so change it in small steps and watch the result.",
+                                    capMultiple: 2.0)
+    static let rateRatio = ParamSpec("rateRatio", "Speedometer calibration", addr: 0xD4,
+                                     lo: 50, hi: 30000,
+                                     info: "Scales the speed shown on the display and in this app. It does not change real speed. Higher number = lower displayed speed. Use Quick calibrate below instead of guessing.")
 
     // Throttle
     static let throttleLow = ParamSpec("throttleLow", "Zero throttle voltage", unit: "V", addr: 0x08, bits: 8,
-                                       scale: 20, lo: 0.2, hi: 3.0, step: 0.05, decimals: 2)
+                                       scale: 20, lo: 0.2, hi: 3.0, step: 0.05, decimals: 2,
+                                       info: "Throttle signal voltage treated as 'no throttle'. Set it just above the resting voltage so the bike doesn't creep, but low enough that it responds as soon as you twist.")
     static let throttleHigh = ParamSpec("throttleHigh", "Full throttle voltage", unit: "V", addr: 0x08, shift: 8, bits: 8,
-                                        scale: 20, lo: 2.0, hi: 4.9, step: 0.05, decimals: 2)
+                                        scale: 20, lo: 2.0, hi: 4.9, step: 0.05, decimals: 2,
+                                        info: "Throttle signal voltage treated as 'full throttle'. Set it just below what you read with the throttle fully open so you reach 100% before the end of the twist.")
     static let throttleResponse = ParamSpec("throttleResponse", "Throttle response", addr: 0x1A, shift: 2, bits: 2,
                                             lo: 0, hi: 2,
+                                            info: "How throttle travel maps to power. Linear = proportional. Sport = sharper and more aggressive. ECO = softer and smoother, which saves energy.",
                                             kind: .choice([ParamSpec.Choice(raw: 0, label: "Linear"),
                                                            ParamSpec.Choice(raw: 1, label: "Sport"),
                                                            ParamSpec.Choice(raw: 2, label: "ECO")]))
-    static let maxAcc = ParamSpec("maxAcc", "Max acceleration", unit: "raw", addr: 0x2F,
+    static let maxAcc = ParamSpec("maxAcc", "Acceleration ramp", unit: "raw", addr: 0x2F,
                                   lo: 0, hi: 60000, step: 5,
-                                  hint: "Unit not documented — change in small steps", capMultiple: 2.0)
-    static let maxDec = ParamSpec("maxDec", "Max deceleration", unit: "raw", addr: 0x2B,
+                                  info: "How quickly power is allowed to build when you open the throttle. Unit isn't documented, so change in small steps. Higher generally means a snappier response.",
+                                  capMultiple: 2.0)
+    static let maxDec = ParamSpec("maxDec", "Deceleration ramp", unit: "raw", addr: 0x2B,
                                   lo: 0, hi: 60000, step: 5,
-                                  hint: "Unit not documented — change in small steps", capMultiple: 2.0)
+                                  info: "How quickly power is allowed to drop when you close the throttle. Unit isn't documented, so change in small steps.",
+                                  capMultiple: 2.0)
 
     // Battery
     static let lowVolProtect = ParamSpec("lowVolProtect", "Low-voltage cutoff", unit: "V", addr: 0x1F, scale: 10,
-                                         lo: 20, hi: 140, step: 0.5, decimals: 1)
+                                         lo: 20, hi: 140, step: 0.5, decimals: 1,
+                                         info: "When the pack drops to this voltage under load the controller cuts power to protect the cells. Too low can over-discharge the battery; too high wastes usable range and causes early cut-outs.")
     static let highVolProtect = ParamSpec("highVolProtect", "Over-voltage limit", unit: "V", addr: 0x25, scale: 10,
-                                          lo: 30, hi: 150, step: 0.5, decimals: 1)
-    static let highVolRestore = ParamSpec("highVolRestore", "Over-voltage restore", unit: "V", addr: 0x83, scale: 10,
-                                          lo: 30, hi: 150, step: 0.5, decimals: 1)
-    static let emptyVolt = ParamSpec("emptyVolt", "Gauge: empty (0%) voltage", unit: "V", addr: 0x0D, scale: 10, signed: true,
+                                          lo: 30, hi: 150, step: 0.5, decimals: 1,
+                                          info: "If the pack voltage goes above this (for example from strong regen on a full battery) the controller stops regen to protect the cells and itself. Keep it above your fully-charged voltage.")
+    static let emptyVolt = ParamSpec("emptyVolt", "Battery gauge: 0% voltage", unit: "V", addr: 0x0D, scale: 10, signed: true,
                                      lo: 20, hi: 140, step: 0.5, decimals: 1,
-                                     hint: "Used for the battery percentage")
-    static let fullVolt = ParamSpec("fullVolt", "Gauge: full (100%) voltage", unit: "V", addr: 0x0E, scale: 10, signed: true,
+                                     info: "Resting pack voltage that the battery percentage shows as 0%. Only affects the gauge, not performance.")
+    static let fullVolt = ParamSpec("fullVolt", "Battery gauge: 100% voltage", unit: "V", addr: 0x0E, scale: 10, signed: true,
                                     lo: 20, hi: 150, step: 0.5, decimals: 1,
-                                    hint: "Used for the battery percentage")
-    static let batteryCap = ParamSpec("batteryCap", "Rated capacity", unit: "Ah?", addr: 0x1C,
-                                      lo: 1, hi: 500, hint: "Unit assumed — compare with the official app")
-    static let followConfig = ParamSpec("followConfig", "Regen / follow mode", addr: 0x1A, bits: 2, lo: 0, hi: 3,
+                                    info: "Resting pack voltage that the battery percentage shows as 100%. Only affects the gauge, not performance.")
+    static let followConfig = ParamSpec("followConfig", "Regen mode", addr: 0x1A, bits: 2, lo: 0, hi: 3,
+                                        info: "How the bike brakes with the motor when you let off the throttle. Follow = regen follows throttle. No follow = coast. EABS modes add stronger electronic braking. Regen puts energy back into the battery.",
                                         kind: .choice([ParamSpec.Choice(raw: 0, label: "Follow"),
                                                        ParamSpec.Choice(raw: 1, label: "No follow"),
                                                        ParamSpec.Choice(raw: 2, label: "EABS brake"),
                                                        ParamSpec.Choice(raw: 3, label: "EABS release")]))
-    static let eabsEnable = ParamSpec("eabsEnable", "Electronic ABS (EABS)", addr: 0x21, shift: 5, bits: 1, lo: 0, hi: 1,
-                                      kind: .toggle)
-    static let mosProtect = ParamSpec("mosProtect", "Controller temp limit", unit: "°C", addr: 0x85, bits: 8, lo: 40, hi: 130)
-    static let mosRestore = ParamSpec("mosRestore", "Controller temp restore", unit: "°C", addr: 0x85, shift: 8, bits: 8, lo: 30, hi: 125)
-    static let motorProtect = ParamSpec("motorProtect", "Motor temp limit", unit: "°C", addr: 0x84, bits: 8, lo: 40, hi: 200)
-    static let motorRestore = ParamSpec("motorRestore", "Motor temp restore", unit: "°C", addr: 0x84, shift: 8, bits: 8, lo: 30, hi: 195)
 
     static let all: [ParamSpec] = [
         maxLine, maxPhase, lowLineGear, midLineGear, lowPhaseGear, midPhaseGear,
-        maxSpeed, lowSpeed, midSpeed, wheelRadius, wheelRatio, wheelWidth, rateRatio,
+        maxSpeed, lowSpeed, midSpeed, rateRatio,
         throttleLow, throttleHigh, throttleResponse, maxAcc, maxDec,
-        lowVolProtect, highVolProtect, highVolRestore, emptyVolt, fullVolt, batteryCap,
-        followConfig, eabsEnable, mosProtect, mosRestore, motorProtect, motorRestore
+        lowVolProtect, highVolProtect, emptyVolt, fullVolt, followConfig
     ]
 
-    /// Words that must be read from the controller before editing is enabled.
+    /// Wheel words are read (for the live speed and km/h conversion) but not shown as options.
+    static let wheelWords: [Int] = [0xD2, 0xD3, 0xD4]
+
     static let requiredAddrs: Set<Int> = {
         var s = Set(all.map { $0.addr })
-        for a in 0x88...0x9B { s.insert(a) }   // current-vs-RPM and regen curves
+        for a in wheelWords { s.insert(a) }
+        for a in 0x88...0x9B { s.insert(a) }
         return s
     }()
 
-    // Curve layout: 20 bytes of current ratio at words 0x88..0x91, 20 bytes of regen ratio at 0x92..0x9B
     static let ratioFirstWord = 0x88
     static let regenFirstWord = 0x92
     static let curvePoints = 20
@@ -388,25 +385,14 @@ struct DiscoveredController: Identifiable {
 
 struct LiveTelemetry {
     var voltage: Double = 0
-    var restingVoltage: Double = 0
     var lineCurrent: Double = 0
-    var phaseCurrent: Double = 0
     var powerWatts: Double = 0
-    var peakPowerWatts: Double = 0
     var rpm: Int = 0
     var speedKmh: Double = 0
     var speedMph: Double = 0
-    var controllerTempC: Int = 0
-    var motorTempC: Int = 0
     var throttleVoltage: Double = 0
     var soc: Int? = nil
     var errorWord: UInt16 = 0
-    var brake: Bool = false
-
-    var sag: Double {
-        guard restingVoltage > 10, voltage > 10 else { return 0 }
-        return max(0, restingVoltage - voltage)
-    }
 
     var faultDescription: String {
         let names: [(UInt16, String)] = [
@@ -474,7 +460,7 @@ final class ControllerBLEManager: NSObject, ObservableObject {
     @Published var writeProgress: Double = 0
     @Published var lastWriteResult: String? = nil
 
-    // Diagnostics (not @Published on purpose: updated at frame rate)
+    // Diagnostics
     private(set) var framesOK = 0
     private(set) var framesBad = 0
     private(set) var protocolLog: [String] = []
@@ -513,7 +499,6 @@ final class ControllerBLEManager: NSObject, ObservableObject {
         centralManager = CBCentralManager(delegate: self, queue: .main)
     }
 
-    // MARK: Logging
     private func log(_ s: String) {
         protocolLog.append(s)
         if protocolLog.count > 80 { protocolLog.removeFirst(protocolLog.count - 80) }
@@ -663,6 +648,17 @@ final class ControllerBLEManager: NSObject, ObservableObject {
         statusBanner = "\(preset.rawValue) preset staged — review, then write"
     }
 
+    // MARK: Battery helpers (use the pack size to set voltages per cell)
+    func setCutoffPerCell(_ v: Double) {
+        setValue(Params.lowVolProtect, v * Double(max(1, seriesCells)))
+    }
+
+    func setGaugeFromPack(emptyPerCell: Double, fullPerCell: Double) {
+        let n = Double(max(1, seriesCells))
+        setValue(Params.emptyVolt, emptyPerCell * n)
+        setValue(Params.fullVolt, fullPerCell * n)
+    }
+
     // MARK: Checks
     func issues() -> [TuneIssue] {
         guard isLoaded else { return [] }
@@ -676,31 +672,31 @@ final class ControllerBLEManager: NSObject, ObservableObject {
 
         let lowV = value(Params.lowVolProtect), highV = value(Params.highVolProtect)
         if lowV >= highV - 5 { err("Low-voltage cutoff is too close to the over-voltage limit.") }
-        if value(Params.emptyVolt) >= value(Params.fullVolt) { err("Gauge empty voltage must be below gauge full voltage.") }
+        if value(Params.emptyVolt) >= value(Params.fullVolt) { err("Gauge 0% voltage must be below gauge 100% voltage.") }
 
-        if value(Params.highVolRestore) >= highV { warn("Over-voltage restore should be below the over-voltage limit.") }
-        if value(Params.mosRestore) >= value(Params.mosProtect) { warn("Controller temp restore should be below its limit.") }
-        if value(Params.motorRestore) >= value(Params.motorProtect) { warn("Motor temp restore should be below its limit.") }
         if lowV / cells < 2.8 { warn(String(format: "Low-voltage cutoff is %.2f V per cell — risks over-discharging Li-ion cells.", lowV / cells)) }
         if highV / cells > 4.25 { warn(String(format: "Over-voltage limit is %.2f V per cell — high for Li-ion.", highV / cells)) }
-        if value(Params.emptyVolt) < lowV { warn("Gauge empty voltage is below the low-voltage cutoff, so the gauge never reaches 0%.") }
 
         for s in [Params.maxLine, Params.maxPhase] {
             if let t = warnThreshold(s), value(s) > t {
                 warn("\(s.title) is more than 25% above what the controller currently has.")
             }
         }
-        if value(Params.lowLineGear) > value(Params.midLineGear) { warn("Low-gear line current is above mid-gear.") }
-        if value(Params.lowPhaseGear) > value(Params.midPhaseGear) { warn("Low-gear phase current is above mid-gear.") }
+        if value(Params.lowLineGear) > value(Params.midLineGear) { warn("Low-gear battery current is above mid-gear.") }
+        if value(Params.lowPhaseGear) > value(Params.midPhaseGear) { warn("Low-gear motor current is above mid-gear.") }
         return out
     }
 
-    // MARK: Estimates
+    // MARK: Speed conversion (km/h per motor RPM, from the documented speedometer formula)
     func kmhPerRPM() -> Double? {
-        let r = value(Params.wheelRadius), w = value(Params.wheelWidth)
-        let a = value(Params.wheelRatio), rr = value(Params.rateRatio)
-        guard isLoaded, rr > 0 else { return nil }
-        return 0.00376991136 * (r * 1270.0 + w * a) / rr
+        guard isLoaded else { return nil }
+        let rate = value(Params.rateRatio)
+        guard rate > 0 else { return nil }
+        let ratio = Double(baseline[0xD2] & 0xFF)
+        let radius = Double(baseline[0xD2] >> 8)
+        let width = Double(baseline[0xD3] >> 8)
+        guard radius > 0 else { return nil }
+        return 0.00376991136 * (radius * 1270.0 + width * ratio) / rate
     }
 
     // MARK: Profiles
@@ -852,16 +848,15 @@ final class ControllerBLEManager: NSObject, ObservableObject {
         var w = [UInt16](repeating: 0, count: 256)
         let demo: [String: Double] = [
             "maxLine": 85, "maxPhase": 260, "lowLineGear": 50, "midLineGear": 75, "lowPhaseGear": 50, "midPhaseGear": 75,
-            "maxSpeed": 6500, "lowSpeed": 2500, "midSpeed": 4500,
-            "wheelRadius": 17, "wheelRatio": 80, "wheelWidth": 110, "rateRatio": 5000,
+            "maxSpeed": 6500, "lowSpeed": 2500, "midSpeed": 4500, "rateRatio": 5000,
             "throttleLow": 1.15, "throttleHigh": 4.1, "throttleResponse": 1, "maxAcc": 300, "maxDec": 300,
-            "lowVolProtect": 60, "highVolProtect": 86, "highVolRestore": 84, "emptyVolt": 62, "fullVolt": 84,
-            "batteryCap": 40, "followConfig": 2, "eabsEnable": 1,
-            "mosProtect": 85, "mosRestore": 70, "motorProtect": 125, "motorRestore": 110
+            "lowVolProtect": 60, "highVolProtect": 86, "emptyVolt": 62, "fullVolt": 84, "followConfig": 2
         ]
         for s in Params.all {
             if let v = demo[s.id] { s.insert(raw: s.rawFromDisplay(v), into: &w) }
         }
+        w[0xD2] = (17 << 8) | 80      // radius 17, ratio 80
+        w[0xD3] = UInt16(110) << 8    // width 110
         for k in 0..<10 {
             w[Params.ratioFirstWord + k] = 0x6464
             w[Params.regenFirstWord + k] = 0x3232
@@ -882,8 +877,6 @@ final class ControllerBLEManager: NSObject, ObservableObject {
             self.words[0xE5] = UInt16(rpm)
             self.words[0xE8] = UInt16(bitPattern: Int16((73.0 - amps * 0.05) * 10))
             self.words[0xEA] = UInt16(bitPattern: Int16(amps * 4))
-            self.words[0xDB] = UInt16(bitPattern: Int16(34 + Int(amps / 4)))
-            self.words[0xF4] = UInt16(bitPattern: Int16(46))
             self.words[0xF5] = UInt16(84) << 8
             self.words[0x82] = UInt16(115 + (wave + 1) * 150)
             self.refreshTelemetry(force: true)
@@ -1054,17 +1047,8 @@ final class ControllerBLEManager: NSObject, ObservableObject {
                 newlySeen = true
             }
         }
-        if base == 0xEE { decodePhaseCurrents(Array(f[2..<14])) }
         if newlySeen && !isLoaded { updateLoadState() }
         refreshTelemetry(force: false)
-    }
-
-    private var phaseA: Double = 0
-
-    /// Phase current: 24-bit big-endian value at data bytes 4..6, current = 1.953125 * sqrt(value).
-    private func decodePhaseCurrents(_ d: [UInt8]) {
-        let n = (UInt32(d[4]) << 16) | (UInt32(d[5]) << 8) | UInt32(d[6])
-        phaseA = 1.953125 * Double(n).squareRoot()
     }
 
     private func updateLoadState() {
@@ -1088,21 +1072,12 @@ final class ControllerBLEManager: NSObject, ObservableObject {
         t.rpm = Int(words[0xE5])
         let volts = Double(Int16(bitPattern: words[0xE8])) / 10.0
         let amps = Double(Int16(bitPattern: words[0xEA])) / 4.0
-        if have[0xE8] {
-            t.voltage = volts
-            if abs(amps) < 2.5 { t.restingVoltage = volts }
-        }
+        if have[0xE8] { t.voltage = volts }
         t.lineCurrent = amps
-        t.phaseCurrent = isDemoMode ? amps * 2.8 : phaseA
         t.powerWatts = t.voltage * t.lineCurrent
-        t.peakPowerWatts = max(t.peakPowerWatts, t.powerWatts)
-        t.controllerTempC = Int(Int16(bitPattern: words[0xDB]))
-        t.motorTempC = Int(Int16(bitPattern: words[0xF4]))
         t.throttleVoltage = Double(words[0x82]) * 0.01
         t.errorWord = words[0xE3]
-        t.brake = (words[0xE3] & 0x8000) != 0
 
-        // Speed from the documented formula
         if have[0xD2] && have[0xD3] && have[0xD4] && words[0xD4] > 0 {
             let ratio = Double(words[0xD2] & 0xFF)
             let radius = Double(words[0xD2] >> 8)
@@ -1112,7 +1087,6 @@ final class ControllerBLEManager: NSObject, ObservableObject {
             t.speedMph = t.speedKmh * 0.621371
         }
 
-        // Battery percentage: controller's own SOC byte if sane, else from the gauge voltages
         let socByte = Int(Int8(bitPattern: UInt8(words[0xF5] >> 8)))
         if have[0xF5] && socByte >= 0 && socByte <= 100 {
             t.soc = socByte
@@ -1221,7 +1195,7 @@ extension ControllerBLEManager: CBCentralManagerDelegate, CBPeripheralDelegate {
 
 // MARK: - Reusable Controls
 
-/// A parameter you can drag, nudge with +/- or type exactly.
+/// A parameter you can drag, nudge with +/- or type exactly. Has an (i) button.
 struct ParamRow: View {
     let label: String
     @Binding var value: Double
@@ -1229,6 +1203,7 @@ struct ParamRow: View {
     let step: Double
     let unit: String
     let decimals: Int
+    let info: String?
     let hint: String?
     let original: Double?
     let warnAbove: Double?
@@ -1238,13 +1213,14 @@ struct ParamRow: View {
 
     init(label: String, value: Binding<Double>, range: ClosedRange<Double>,
          step: Double = 1, unit: String = "", decimals: Int = 0,
-         hint: String? = nil, original: Double? = nil, warnAbove: Double? = nil) {
+         info: String? = nil, hint: String? = nil, original: Double? = nil, warnAbove: Double? = nil) {
         self.label = label
         self._value = value
         self.range = range
         self.step = step
         self.unit = unit
         self.decimals = decimals
+        self.info = info
         self.hint = hint
         self.original = original
         self.warnAbove = warnAbove
@@ -1257,6 +1233,7 @@ struct ParamRow: View {
                     Circle().fill(Theme.accent).frame(width: 6, height: 6)
                 }
                 Text(label).font(.subheadline)
+                if let info { InfoButton(title: label, text: info) }
                 Spacer()
                 TextField("", text: $text)
                     .keyboardType(.decimalPad)
@@ -1340,7 +1317,7 @@ struct ParamRow: View {
     }
 }
 
-/// Row for any catalog parameter (number, toggle or choice).
+/// Row for any catalog parameter (number or choice).
 struct SpecRow: View {
     @EnvironmentObject var ble: ControllerBLEManager
     let spec: ParamSpec
@@ -1357,19 +1334,15 @@ struct SpecRow: View {
             let upper = max(spec.lo + spec.step, ble.upperLimit(spec))
             ParamRow(label: spec.title, value: ble.binding(spec), range: spec.lo...upper,
                      step: spec.step, unit: spec.unit, decimals: spec.decimals,
-                     hint: extraHint ?? spec.hint,
+                     info: spec.info, hint: extraHint,
                      original: ble.isModified(spec) ? ble.baselineValue(spec) : nil,
                      warnAbove: ble.warnThreshold(spec))
-        case .toggle:
-            Toggle(spec.title, isOn: Binding(
-                get: { ble.value(spec) >= 0.5 },
-                set: { ble.setValue(spec, $0 ? 1 : 0) }
-            ))
         case .choice(let choices):
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 8) {
                     if ble.isModified(spec) { Circle().fill(Theme.accent).frame(width: 6, height: 6) }
                     Text(spec.title).font(.subheadline)
+                    InfoButton(title: spec.title, text: spec.info)
                 }
                 Picker(spec.title, selection: Binding(
                     get: { Int(ble.value(spec).rounded()) },
@@ -1423,7 +1396,7 @@ struct MiniBars: View {
                             .frame(height: max(1, geo.size.height * CGFloat(abs(before[i]) / maxV)))
                         RoundedRectangle(cornerRadius: 2)
                             .fill(Theme.accent.opacity(0.85))
-                            .frame(height: max(1, geo.size.height * CGFloat(abs(after[i]) / (maxV))))
+                            .frame(height: max(1, geo.size.height * CGFloat(abs(after[i]) / maxV)))
                     }
                 }
             }
@@ -1480,7 +1453,6 @@ struct RootView: View {
                         .disabled(!ble.isLoaded)
                         .opacity(ble.isLoaded ? 1 : 0.4)
 
-                        EstimatesCard()
                         IssuesCard(issues: ble.issues())
                     }
                     .padding(.horizontal, 16)
@@ -1568,14 +1540,10 @@ struct RootView: View {
                 }
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            HStack(spacing: 8) {
                 statPill("Volts", String(format: "%.1f", t.voltage))
-                statPill("Line A", String(format: "%.1f", t.lineCurrent))
-                statPill("Power W", String(format: "%.0f", t.powerWatts))
-                statPill("Sag V", String(format: "%.1f", t.sag))
-                statPill("Phase A", String(format: "%.0f", t.phaseCurrent))
-                statPill("Ctrl °C", "\(t.controllerTempC)")
-                statPill("Motor °C", "\(t.motorTempC)")
+                statPill("Amps", String(format: "%.1f", t.lineCurrent))
+                statPill("Watts", String(format: "%.0f", t.powerWatts))
                 statPill("RPM", "\(t.rpm)")
             }
 
@@ -1705,7 +1673,9 @@ struct SpeedTab: View {
     var body: some View {
         VStack(spacing: 14) {
             SectionCard("Top speed", icon: "speedometer") {
-                SpecRow(Params.maxSpeed)
+                TopSpeedRow()
+                Toggle("Show mph", isOn: $useImperial)
+                    .font(.subheadline)
             }
 
             SectionCard("Gear speed limits", icon: "square.3.layers.3d") {
@@ -1713,14 +1683,38 @@ struct SpeedTab: View {
                 SpecRow(Params.midSpeed)
             }
 
-            SectionCard("Speedometer calibration", icon: "ruler") {
-                SpecRow(Params.wheelRadius)
-                SpecRow(Params.wheelRatio)
-                SpecRow(Params.wheelWidth)
+            SectionCard("Speedometer", icon: "ruler") {
                 SpecRow(Params.rateRatio)
                 SpeedCalibrationHelper()
-                Toggle("Show mph", isOn: $useImperial)
             }
+        }
+    }
+}
+
+/// Top speed in km/h or mph; converts to the controller's max-speed word using the speedometer formula.
+struct TopSpeedRow: View {
+    @EnvironmentObject var ble: ControllerBLEManager
+    @AppStorage("useImperial") private var useImperial = false
+
+    private let info = "The fastest the bike is allowed to go. Raising it only helps if your battery voltage and current can actually reach it, and it uses more power at speed. This is converted to the controller's motor-speed limit using your wheel settings, so it follows the speedometer calibration."
+
+    var body: some View {
+        if let k = ble.kmhPerRPM() {
+            let f = k * (useImperial ? 0.621371 : 1.0)
+            let lo = Params.maxSpeed.lo * f
+            let hi = max(lo + 1, ble.upperLimit(Params.maxSpeed) * f)
+            ParamRow(
+                label: "Top speed",
+                value: Binding(
+                    get: { ble.value(Params.maxSpeed) * f },
+                    set: { ble.setValue(Params.maxSpeed, $0 / f) }
+                ),
+                range: lo...hi, step: 1, unit: useImperial ? "mph" : "km/h", decimals: 0,
+                info: info,
+                original: ble.isModified(Params.maxSpeed) ? ble.baselineValue(Params.maxSpeed) * f : nil
+            )
+        } else {
+            SpecRow(Params.maxSpeed)
         }
     }
 }
@@ -1732,11 +1726,13 @@ struct SpeedCalibrationHelper: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Quick calibrate: enter a real speed (e.g. GPS) and what the app shows at the same moment. This adjusts the rate ratio.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text("Quick calibrate").font(.subheadline)
+                InfoButton(title: "Quick calibrate",
+                           text: "Ride at a steady speed and note your real speed (GPS) and what this app shows at the same moment. Enter both and tap Apply — the speedometer calibration is adjusted to match. This only changes the displayed speed, not real speed.")
+            }
             HStack(spacing: 8) {
-                field("True speed", text: $trueSpeed)
+                field("Real speed", text: $trueSpeed)
                 field("App shows", text: $shownSpeed)
                 Button("Apply") {
                     guard let r = parseNumber(trueSpeed), let s = parseNumber(shownSpeed), r > 0, s > 0 else { return }
@@ -1780,7 +1776,7 @@ struct ThrottleTab: View {
                 SpecRow(Params.maxDec)
             }
 
-            SectionCard("Throttle voltage range", icon: "slider.horizontal.below.rectangle") {
+            SectionCard("Throttle range", icon: "slider.horizontal.below.rectangle") {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Live signal").font(.subheadline)
@@ -1804,14 +1800,12 @@ struct ThrottleTab: View {
                         let v = ble.telemetry.throttleVoltage - 0.1
                         ble.setValue(Params.throttleHigh, (v * 20).rounded() / 20)
                     }
+                    InfoButton(title: "Set from live",
+                               text: "Release the throttle and tap “zero”, then hold it fully open and tap “full”. This copies the live throttle voltage (with a small safety margin) into the range settings.")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!ble.isConnected)
-
-                Text("Release the throttle and tap “zero”, then hold it fully open and tap “full”.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -1835,11 +1829,7 @@ struct PowerTab: View {
                 SpecRow(Params.midPhaseGear)
             }
 
-            SectionCard("Current vs RPM", icon: "chart.line.downtrend.xyaxis") {
-                Text("The controller stores a current curve across the RPM range. This tapers it linearly from a start RPM up to the top, reducing the battery and heat load at high speed. It scales the values already in your controller, so it works whatever units it uses.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
+            SectionCard("High-speed power taper", icon: "chart.line.downtrend.xyaxis") {
                 let p = ble.ratioPreview
                 MiniBars(before: p.before, after: p.after)
                 HStack {
@@ -1848,9 +1838,10 @@ struct PowerTab: View {
                     Text("9500 RPM").font(.system(size: 9)).foregroundStyle(.secondary)
                 }
 
-                ParamRow(label: "Taper starts at", value: $ble.ratioTaperStartRPM, range: 500...9000, step: 500, unit: "RPM")
+                ParamRow(label: "Taper starts at", value: $ble.ratioTaperStartRPM, range: 500...9000, step: 500, unit: "RPM",
+                         info: "The motor speed where power starts to be reduced. Below this, nothing changes.")
                 ParamRow(label: "Reduction at top", value: $ble.ratioTaperPct, range: 0...60, step: 1, unit: "%",
-                         hint: "0% leaves the curve unchanged")
+                         info: "How much power is cut at the very top of the speed range. The cut ramps in gradually from the start RPM. Reduces battery draw and heat at high speed and improves range. 0% leaves the controller's curve unchanged.")
             }
         }
     }
@@ -1867,88 +1858,58 @@ struct BatteryTab: View {
     var body: some View {
         VStack(spacing: 14) {
             SectionCard("Voltage protection", icon: "bolt.shield") {
-                Stepper("Pack size (for hints only): \(ble.seriesCells)S", value: $ble.seriesCells, in: 6...40)
-                    .font(.subheadline)
+                HStack(spacing: 6) {
+                    Stepper("Pack size: \(ble.seriesCells)S", value: $ble.seriesCells, in: 6...40)
+                        .font(.subheadline)
+                    InfoButton(title: "Pack size",
+                               text: "Number of cells in series in your battery (for example 20S). Used for the per-cell voltage hints and the quick-set buttons below. It is not written to the controller.")
+                }
                 SpecRow(Params.lowVolProtect, extraHint: perCell(Params.lowVolProtect))
                 SpecRow(Params.highVolProtect, extraHint: perCell(Params.highVolProtect))
-                SpecRow(Params.highVolRestore)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Quick cutoff per cell").font(.subheadline)
+                        InfoButton(title: "Quick cutoff per cell",
+                                   text: "Sets the low-voltage cutoff to a voltage per cell times your pack size. Higher (3.2 V) is gentler on the cells and cuts out earlier. Lower (2.8 V) gives more range but is harder on Li-ion cells. Check your cell's datasheet.")
+                    }
+                    HStack(spacing: 8) {
+                        ForEach([3.2, 3.0, 2.8], id: \.self) { v in
+                            Button(String(format: "%.1f V", v)) { ble.setCutoffPerCell(v) }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
 
             SectionCard("Battery gauge", icon: "battery.75") {
                 SpecRow(Params.emptyVolt, extraHint: perCell(Params.emptyVolt))
                 SpecRow(Params.fullVolt, extraHint: perCell(Params.fullVolt))
-                SpecRow(Params.batteryCap)
+                HStack(spacing: 8) {
+                    Button("Set from pack size") {
+                        ble.setGaugeFromPack(emptyPerCell: 3.3, fullPerCell: 4.15)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    InfoButton(title: "Set from pack size",
+                               text: "Fills in typical Li-ion values: 3.3 V per cell for 0% and 4.15 V per cell for 100%, multiplied by your pack size. Adjust if your cells are different.")
+                }
             }
 
             SectionCard("Regenerative braking", icon: "arrow.triangle.2.circlepath") {
                 SpecRow(Params.followConfig)
-                SpecRow(Params.eabsEnable)
 
                 let p = ble.regenPreview
                 MiniBars(before: p.before, after: p.after)
                 ParamRow(label: "Regen strength", value: $ble.regenScalePct, range: 0...150, step: 5, unit: "%",
-                         hint: "Scales the controller's regen-vs-RPM curve. 100% = unchanged; lower is gentler on the pack.")
-            }
-
-            SectionCard("Temperature", icon: "thermometer.medium") {
-                SpecRow(Params.mosProtect)
-                SpecRow(Params.mosRestore)
-                SpecRow(Params.motorProtect)
-                SpecRow(Params.motorRestore)
+                         info: "Scales how hard the motor brakes and charges the battery when you slow down. 100% = unchanged. Lower = gentler braking and less charge current into the pack. Higher = stronger braking but more stress on the battery and BMS.")
             }
         }
     }
 }
 
-// MARK: - Estimates & Issues
-struct EstimatesCard: View {
-    @EnvironmentObject var ble: ControllerBLEManager
-    @AppStorage("useImperial") private var useImperial = false
-
-    var body: some View {
-        let loaded = ble.isLoaded
-        let line = loaded ? ble.value(Params.maxLine) : 0
-        let phase = loaded ? ble.value(Params.maxPhase) : 0
-        let volts = ble.telemetry.restingVoltage > 10 ? ble.telemetry.restingVoltage : (loaded ? ble.value(Params.fullVolt) : 0)
-        var topSpeed = "--"
-        if loaded, let k = ble.kmhPerRPM() {
-            let kmh = ble.value(Params.maxSpeed) * k
-            topSpeed = useImperial ? String(format: "%.0f mph", kmh * 0.621371) : String(format: "%.0f km/h", kmh)
-        }
-        let deltaLine = loaded && ble.baselineValue(Params.maxLine) > 0
-            ? (line / ble.baselineValue(Params.maxLine) - 1.0) * 100.0 : 0
-        let deltaPhase = loaded && ble.baselineValue(Params.maxPhase) > 0
-            ? (phase / ble.baselineValue(Params.maxPhase) - 1.0) * 100.0 : 0
-
-        return SectionCard("Estimates", icon: "chart.bar") {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                cell("Top speed", topSpeed)
-                cell("Peak power", loaded ? String(format: "%.1f kW", line * volts / 1000.0) : "--")
-                cell("Line vs stock", loaded ? String(format: "%+.0f%%", deltaLine) : "--")
-                cell("Phase vs stock", loaded ? String(format: "%+.0f%%", deltaPhase) : "--")
-                cell("Changes", "\(ble.changedAddresses.count) word(s)")
-                cell("Pack", "\(ble.seriesCells)S")
-            }
-            Text("Rough figures from your settings. Top speed assumes the max-speed value is RPM.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func cell(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(.footnote.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(title).font(.system(size: 9)).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-    }
-}
-
+// MARK: - Issues
 struct IssuesCard: View {
     let issues: [TuneIssue]
 
@@ -2075,7 +2036,7 @@ struct ProfilesSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name)
                                     if let line = item.values["maxLine"], let phase = item.values["maxPhase"] {
-                                        Text(String(format: "%.0f A line · %.0f A phase", line, phase))
+                                        Text(String(format: "%.0f A battery · %.0f A motor", line, phase))
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
